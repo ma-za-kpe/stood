@@ -68,6 +68,15 @@ export class SignedReportVerifier implements RunnerReportVerifier {
     this.keys = Object.freeze(keySet.map((key) => Object.freeze({ ...key })));
   }
   verify(contract: FrozenCodeContract, envelope: unknown): readonly CheckResult[] | null {
+    return this.check(contract, envelope, false);
+  }
+  // Re-checks a report that was stored at intake: the key is judged at the report's own recordedAt, not at the
+  // time of the audit, and the five-minute rule (a replay guard for intake) does not apply. A revoked key still
+  // fails, because the key set does not say when it was revoked.
+  audit(contract: FrozenCodeContract, envelope: unknown): readonly CheckResult[] | null {
+    return this.check(contract, envelope, true);
+  }
+  private check(contract: FrozenCodeContract, envelope: unknown, audit: boolean): readonly CheckResult[] | null {
     try {
       if (
         !object(envelope) ||
@@ -87,8 +96,7 @@ export class SignedReportVerifier implements RunnerReportVerifier {
         key.revoked ||
         key.runnerId !== contract.runnerId ||
         !Number.isSafeInteger(now) ||
-        now < key.notBefore ||
-        now >= key.notAfter ||
+        (!audit && (now < key.notBefore || now >= key.notAfter)) ||
         !verify(
           null,
           Buffer.from(`stood-runner-report/v1\0${envelope.keyId}\0${envelope.payload}`),
@@ -107,7 +115,7 @@ export class SignedReportVerifier implements RunnerReportVerifier {
         p.recordedAt < key.notBefore ||
         p.recordedAt >= key.notAfter ||
         p.recordedAt > now ||
-        now - p.recordedAt > 300000 ||
+        (!audit && now - p.recordedAt > 300000) ||
         !['attested', 'fixture'].includes(p.evidenceTier as string) ||
         (p.evidenceTier === 'fixture' && !this.allowFixture) ||
         !bindings.every((k) => typeof contract[k] === 'string' && contract[k].length > 0 && p[k] === contract[k]) ||
