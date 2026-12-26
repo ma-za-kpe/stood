@@ -102,3 +102,23 @@ it('loads a private copy of trust metadata and applies revocation through an exp
     new SignedReportVerifier([{ ...oldTrust, revoked: true }], () => now, true).verify(contract, report()),
   ).toBeNull();
 });
+it('audits a stored report after its five minutes and after its key expired, by the key validity at recording', () => {
+  let time = now;
+  const verifier = new SignedReportVerifier([oldTrust, nextTrust], () => time, true);
+  const stored = report();
+  time = oldTrust.notAfter + 86400000;
+  expect(verifier.verify(contract, stored)).toBeNull();
+  expect(verifier.audit(contract, stored)).toEqual(
+    new SignedReportVerifier([oldTrust], () => now, true).verify(contract, stored),
+  );
+  // Still refused: a changed payload, a report dated outside its key's validity or in the future, a revoked key.
+  const changed = { ...stored, payload: stored.payload.replace('"spentMinor":1000', '"spentMinor":1') };
+  expect(changed.payload).not.toBe(stored.payload);
+  expect(verifier.audit(contract, changed)).toBeNull();
+  expect(verifier.audit(contract, report(old.privateKey, 'old', oldTrust.notAfter))).toBeNull();
+  expect(verifier.audit(contract, report(next.privateKey, 'next', time + 1))).toBeNull();
+  expect(
+    new SignedReportVerifier([{ ...oldTrust, revoked: true }], () => time, true).audit(contract, stored),
+  ).toBeNull();
+  expect(new SignedReportVerifier([oldTrust], () => time).audit(contract, stored)).toBeNull();
+});
